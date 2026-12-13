@@ -160,7 +160,8 @@ With auto-sync on, Windows runs the app in the background on a schedule, even wh
 the app is closed. Each run syncs **last month** and **this month**, then exits.
 
 1. Type a number, pick **hours**, **days**, **weeks** or **months**, and set a time
-   (24-hour `HH:MM`).
+   (24-hour `HH:MM`). For **months**, also pick the day in the **on the** menu: the
+   1st to the 28th, or **last day** (it adjusts for 28, 29, 30 and 31-day months).
 2. Click **Save schedule**. The status line changes to *"On: syncs every day at
    09:00. Next run: ..."*.
 
@@ -171,7 +172,8 @@ Good choices:
 | `1 days at 09:00` | **Recommended.** This month's playlist grows every morning, and last month's is finished on the 1st. |
 | `6 hours at 08:00` | Near-real-time. New likes show up within a few hours. |
 | `1 weeks at 18:00` | Weekly, on the weekday you first saved it. |
-| `1 months at 09:00` | Just once a month, on the 1st. |
+| `1 months` on the `1st` at `09:00` | Just once a month, on the 1st. |
+| `1 months` on the `last day` at `23:30` | Once a month, just before the month ends. Songs liked after 23:30 are added on the next run. |
 
 The other buttons:
 

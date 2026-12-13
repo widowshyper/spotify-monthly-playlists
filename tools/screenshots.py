@@ -143,13 +143,15 @@ def main() -> None:
         {"id": "x2", "name": "Road Trip", "owner": {"id": "demo"}, "uris": []},
     ])
 
-    # Stub Task Scheduler: show a saved daily schedule without registering anything.
-    sched = scheduler.Schedule(1, "days", "09:00")
-    tomorrow = datetime.now() + timedelta(days=1)
+    # Stub Task Scheduler: show a saved last-day-of-the-month schedule without registering anything.
+    sched = scheduler.Schedule(1, "months", "23:30", month_day="last")
+    now = datetime.now()
+    end = now.replace(day=scheduler.run_day(now.year, now.month, "last"))
+    prev_end = now.replace(day=1) - timedelta(days=1)
     scheduler.is_supported = lambda: True
     scheduler.saved_schedule = lambda: sched
     scheduler.status = lambda *a, **k: scheduler.TaskStatus(
-        True, "Ready", tomorrow.strftime("%d/%m/%Y 9:00:00 AM"), datetime.now().strftime("%d/%m/%Y 9:00:01 AM"), "OK")
+        True, "Ready", end.strftime("%d/%m/%Y 11:30:00 PM"), prev_end.strftime("%d/%m/%Y 11:30:01 PM"), "OK")
 
     config.set_client_id("demo")
     import customtkinter as ctk
@@ -173,7 +175,7 @@ def main() -> None:
         img, rect = capture(tk_hwnd(app))
         save(img, "main.png")
         # crop the schedule panel out of the same capture
-        frame = app.sched_status.master
+        frame = app.sched_status.master.master  # the whole schedule panel
         x0, y0 = frame.winfo_rootx() - rect.left, frame.winfo_rooty() - rect.top
         save(img.crop((x0 - 6, y0 - 6, x0 + frame.winfo_width() + 6, y0 + frame.winfo_height() + 6)), "schedule.png")
         step_settings()

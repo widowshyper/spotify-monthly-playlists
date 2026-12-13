@@ -123,11 +123,13 @@ The **Auto-sync every** row in the app sets this up for you:
 
 1. Enter a number and pick a unit (*hours*, *days*, *weeks* or *months*), plus a time
    (24-hour `HH:MM`). For example: `1 days at 09:00`, `6 hours at 08:00`, or
-   `1 months at 09:00`.
+   `1 months on the last day at 23:30`.
    - **hours:** 1–23. Runs every N hours, starting at the time you give.
    - **days / weeks:** at that time. Weekly runs fall on the weekday of the first run.
-   - **months:** runs on the **1st** at that time. Allowed intervals are 1, 2, 3, 4, 6
-     or 12, so the schedule repeats evenly each year.
+   - **months:** pick the day in the **on the** menu: the 1st to the 28th, or the
+     **last day** (31 Jan, 28 or 29 Feb, 30 Apr, and so on; Windows works out the
+     date each month). Allowed intervals are 1, 2, 3, 4, 6 or 12, so the schedule
+     repeats evenly each year. The day menu only applies to months.
 2. Click **Save schedule**. The app registers a Windows Task Scheduler task called
    `SpotifyMonthlyPlaylists\Auto Sync` that runs `SpotifyMonthlyPlaylists.exe --auto`.
    It runs even when the app is closed.
@@ -146,7 +148,9 @@ fail with "not set up".
 
 Every run syncs **last month and the current month**. So a daily schedule keeps this
 month's playlist growing as you like songs, and still finishes off last month's
-playlist after the month ends.
+playlist after the month ends. With a last-day-of-the-month schedule, any songs you
+like after the run (say between 23:30 and midnight) are added to that month's
+playlist on the next run, because it syncs the previous month too.
 
 ### Manually with Task Scheduler (alternative)
 
@@ -158,6 +162,8 @@ wherever you keep the exe.
 ```
 schtasks /Create /TN "Spotify Monthly Playlists" /SC MONTHLY /D 1 /ST 09:00 /TR "\"C:\Apps\SpotifyMonthlyPlaylists.exe\" --auto"
 ```
+
+For the last day of every month instead, use `/MO LASTDAY /M *` in place of `/D 1`.
 
 Then open **Task Scheduler** and edit the task. Under **Settings**, tick **Run task as
 soon as possible after a scheduled start is missed**, so it still runs if your PC was
