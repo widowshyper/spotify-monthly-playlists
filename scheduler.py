@@ -12,6 +12,7 @@ because only the XML form can set StartWhenAvailable, the battery options and
 
 from __future__ import annotations
 
+import calendar
 import csv
 import io
 import os
@@ -47,6 +48,7 @@ class Schedule:
     unit: str = "days"
     at: str = "09:00"  # local time HH:MM; for hours, the first run time
     weekday: int | None = None  # weeks only: 0=Monday; fixed by resolved() when saved
+    month_day: str = "1"  # months only: "1".."28", or "last" for the last day of the month
 
     def resolved(self, now: datetime | None = None) -> "Schedule":
         """Pin down the weekday for weekly schedules (the day of the first run)."""
@@ -63,6 +65,8 @@ class Schedule:
             raise ScheduleError("For months, choose 1, 2, 3, 4, 6 or 12 (so it repeats evenly each year).")
         if self.weekday is not None and self.weekday not in range(7):
             raise ScheduleError("Invalid weekday.")
+        if self.month_day != "last" and not (self.month_day.isdigit() and 1 <= int(self.month_day) <= 28):
+            raise ScheduleError("Choose a day from the 1st to the 28th, or the last day of the month.")
         parse_time(self.at)
 
     def describe(self, now: datetime | None = None) -> str:
@@ -74,7 +78,8 @@ class Schedule:
         if self.unit == "weeks":
             day = _WEEKDAYS[self.resolved(now).weekday]
             return f"every {day} at {self.at}" if n == 1 else f"every {n} weeks on {day} at {self.at}"
-        return f"on the 1st of every month at {self.at}" if n == 1 else f"on the 1st of every {n} months at {self.at}"
+        day = day_label(self.month_day)
+        return f"on the {day} of every month at {self.at}" if n == 1 else f"on the {day} of every {n} months at {self.at}"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -85,8 +90,11 @@ class Schedule:
             return cls()
         try:
             wd = d.get("weekday")
+            md = str(d.get("month_day", "1")).strip().lower()
+            if md != "last" and not (md.isdigit() and 1 <= int(md) <= 28):
+                md = "1"  # unreadable value: fall back to the 1st rather than crash the GUI
             return cls(int(d.get("every", 1)), str(d.get("unit", "days")), str(d.get("at", "09:00")),
-                       None if wd is None else int(wd))
+                       None if wd is None else int(wd), md)
         except (TypeError, ValueError):
             return cls()
 
@@ -123,9 +131,30 @@ def next_start(schedule: Schedule, now: datetime | None = None) -> datetime:
     return start if start > now else start + timedelta(days=1)
 
 
-def month_list(every: int, now: datetime) -> list[int]:
-    """Months (1-12) on whose 1st the task runs, starting with the next 1st."""
-    first = now.month % 12 + 1  # next month's 1st is always ahead of 'now'
+def ordinal(n: int) -> str:
+    suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
+def day_label(month_day: str) -> str:
+    """'1' -> '1st', 'last' -> 'last day'."""
+    return "last day" if month_day == "last" else ordinal(int(month_day))
+
+
+def run_day(year: int, month: int, month_day: str) -> int:
+    """The calendar day a monthly schedule runs on in that month."""
+    return calendar.monthrange(year, month)[1] if month_day == "last" else int(month_day)
+
+
+def first_run_month(schedule: Schedule, now: datetime) -> int:
+    """This month if its run day/time is still ahead of `now`, otherwise next month."""
+    h, m = parse_time(schedule.at)
+    this_month = datetime(now.year, now.month, run_day(now.year, now.month, schedule.month_day), h, m)
+    return now.month if this_month > now else now.month % 12 + 1
+
+
+def month_list(every: int, first: int) -> list[int]:
+    """Months (1-12) the task runs in: every `every` months, starting with month `first`."""
     return sorted({(first - 1 + k * every) % 12 + 1 for k in range(12 // every)})
 
 
@@ -186,9 +215,10 @@ def build_task_xml(
             el(el(by_week, "DaysOfWeek"), _WEEKDAYS[schedule.weekday])
         else:
             by_month = el(trig, "ScheduleByMonth")
-            el(el(by_month, "DaysOfMonth"), "Day", "1")
+            # "Last" is Task Scheduler's own last-day-of-month value (handles 28-31 day months)
+            el(el(by_month, "DaysOfMonth"), "Day", "Last" if schedule.month_day == "last" else schedule.month_day)
             months = el(by_month, "Months")
-            for mo in month_list(schedule.every, now):
+            for mo in month_list(schedule.every, first_run_month(schedule, now)):
                 el(months, _MONTHS[mo - 1])
 
     principal = el(el(task, "Principals"), "Principal", None)

@@ -28,7 +28,9 @@ def find(root, path):
     "s",
     [Schedule(0, "days"), Schedule(24, "hours"), Schedule(5, "months"), Schedule(1, "fortnights"),
      Schedule(1, "days", "25:00"), Schedule(1, "days", "9am"), Schedule(1, "days", ""),
-     Schedule(1, "weeks", "09:00", weekday=7)],
+     Schedule(1, "weeks", "09:00", weekday=7),
+     Schedule(1, "months", "09:00", month_day="29"), Schedule(1, "months", "09:00", month_day="0"),
+     Schedule(1, "months", "09:00", month_day="first")],
 )
 def test_invalid_schedules_rejected(s):
     with pytest.raises(ScheduleError):
@@ -45,6 +47,10 @@ def test_from_dict_tolerates_junk():
     assert Schedule.from_dict(None) == Schedule()
     assert Schedule.from_dict({"every": "x"}) == Schedule()
     assert Schedule.from_dict({"every": "3", "unit": "hours", "at": "08:15"}) == Schedule(3, "hours", "08:15")
+    # schedules saved by older versions (no month_day) keep running on the 1st
+    assert Schedule.from_dict({"every": 1, "unit": "months", "at": "09:00"}).month_day == "1"
+    last = Schedule(1, "months", "23:30", month_day="last")
+    assert Schedule.from_dict(last.to_dict()) == last
 
 
 # ----- timing --------------------------------------------------------------------
@@ -55,11 +61,37 @@ def test_next_start_today_if_ahead_else_tomorrow():
     assert sch.next_start(Schedule(at="14:30"), NOW) == datetime(2026, 10, 14, 14, 30)  # not "now"
 
 
-def test_month_list_starts_next_month_and_spreads_evenly():
-    assert sch.month_list(1, NOW) == list(range(1, 13))
-    assert sch.month_list(3, NOW) == [2, 5, 8, 11]       # Nov, Feb, May, Aug
-    assert sch.month_list(12, NOW) == [11]
-    assert sch.month_list(6, datetime(2026, 12, 5)) == [1, 7]  # wraps the year
+def test_month_list_spreads_evenly_from_first_month():
+    assert sch.month_list(1, 11) == list(range(1, 13))
+    assert sch.month_list(3, 11) == [2, 5, 8, 11]       # Nov, Feb, May, Aug
+    assert sch.month_list(12, 11) == [11]
+    assert sch.month_list(6, 1) == [1, 7]
+
+
+def test_first_run_month():
+    first = Schedule(1, "months", "09:00")
+    assert sch.first_run_month(first, NOW) == 11                       # 1 Oct passed -> November
+    assert sch.first_run_month(first, datetime(2026, 12, 5)) == 1      # wraps the year
+    assert sch.first_run_month(first, datetime(2026, 10, 1, 8, 0)) == 10  # today is the 1st, 09:00 still ahead
+    last = Schedule(1, "months", "23:30", month_day="last")
+    assert sch.first_run_month(last, NOW) == 10                        # 31 Oct still ahead
+    assert sch.first_run_month(last, datetime(2026, 10, 31, 23, 45)) == 11  # just missed it
+    assert sch.first_run_month(Schedule(1, "months", "09:00", month_day="13"), NOW) == 11  # 09:00 today passed
+    assert sch.first_run_month(Schedule(1, "months", "15:00", month_day="13"), NOW) == 10  # 15:00 today ahead
+
+
+def test_run_day_handles_month_lengths_and_leap_years():
+    assert sch.run_day(2026, 2, "last") == 28
+    assert sch.run_day(2028, 2, "last") == 29
+    assert sch.run_day(2026, 4, "last") == 30
+    assert sch.run_day(2026, 12, "last") == 31
+    assert sch.run_day(2026, 2, "15") == 15
+
+
+@pytest.mark.parametrize("n,label", [(1, "1st"), (2, "2nd"), (3, "3rd"), (4, "4th"), (11, "11th"),
+                                     (12, "12th"), (13, "13th"), (21, "21st"), (22, "22nd"), (28, "28th")])
+def test_ordinal(n, label):
+    assert sch.ordinal(n) == label
 
 
 def test_describe():
@@ -69,6 +101,8 @@ def test_describe():
     assert Schedule(1, "weeks", "18:00").describe(NOW) == "every Tuesday at 18:00"
     assert Schedule(2, "weeks", "09:00").describe(NOW) == "every 2 weeks on Wednesday at 09:00"
     assert Schedule(1, "months", "09:00").describe(NOW) == "on the 1st of every month at 09:00"
+    assert Schedule(1, "months", "23:30", month_day="last").describe(NOW) == "on the last day of every month at 23:30"
+    assert Schedule(3, "months", "09:00", month_day="15").describe(NOW) == "on the 15th of every 3 months at 09:00"
 
 
 # ----- XML -------------------------------------------------------------------------
@@ -109,6 +143,22 @@ def test_monthly_xml_runs_on_the_1st_of_selected_months():
     month = find(root, "t:Triggers/t:CalendarTrigger/t:ScheduleByMonth")
     assert find(month, "t:DaysOfMonth/t:Day").text == "1"
     assert [m.tag.split("}")[1] for m in find(month, "t:Months")] == ["February", "May", "August", "November"]
+
+
+def test_monthly_last_day_xml_uses_task_schedulers_last_value():
+    root = xml_for(Schedule(1, "months", "23:30", month_day="last"))
+    month = find(root, "t:Triggers/t:CalendarTrigger/t:ScheduleByMonth")
+    assert find(month, "t:DaysOfMonth/t:Day").text == "Last"
+    assert len(find(month, "t:Months")) == 12
+    # every 3 months: 31 Oct is still ahead, so the cycle starts with October
+    root = xml_for(Schedule(3, "months", "23:30", month_day="last"))
+    months = find(root, "t:Triggers/t:CalendarTrigger/t:ScheduleByMonth/t:Months")
+    assert [m.tag.split("}")[1] for m in months] == ["January", "April", "July", "October"]
+
+
+def test_monthly_specific_day_xml():
+    root = xml_for(Schedule(1, "months", "09:00", month_day="15"))
+    assert find(root, "t:Triggers/t:CalendarTrigger/t:ScheduleByMonth/t:DaysOfMonth/t:Day").text == "15"
 
 
 def test_xml_settings_action_and_principal():
@@ -171,7 +221,10 @@ def test_describe_result_codes():
     sys.platform != "win32" or os.environ.get("SMP_TEST_SCHTASKS") != "1",
     reason="set SMP_TEST_SCHTASKS=1 on Windows to test against the real Task Scheduler",
 )
-@pytest.mark.parametrize("s", [Schedule(6, "hours"), Schedule(2, "days"), Schedule(1, "weeks"), Schedule(3, "months")])
+@pytest.mark.parametrize("s", [Schedule(6, "hours"), Schedule(2, "days"), Schedule(1, "weeks"), Schedule(3, "months"),
+                               Schedule(1, "months", "23:30", month_day="last"),
+                               Schedule(3, "months", "23:30", month_day="last"),
+                               Schedule(1, "months", "09:00", month_day="15")])
 def test_real_task_scheduler_round_trip(s):
     name = r"SpotifyMonthlyPlaylists\pytest-disabled"
     try:

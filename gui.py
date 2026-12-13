@@ -27,6 +27,7 @@ from sync import BackfillPlan, Cancelled, PlaylistSyncer, Preview, SyncResult, p
 log = logging.getLogger("gui")
 
 FIRST_YEAR = 2008  # Spotify launched in 2008
+MONTH_DAY_CHOICES = [scheduler.ordinal(d) for d in range(1, 29)] + ["last day"]
 MONO = "Consolas" if sys.platform == "win32" else "Courier"
 
 
@@ -256,27 +257,34 @@ class App(ctk.CTk):
         self.every_entry = ctk.CTkEntry(row, textvariable=self.every_var, width=48, justify="center")
         self.every_entry.pack(side="left")
         self.unit_var = ctk.StringVar(value=saved.unit)
-        self.unit_menu = ctk.CTkOptionMenu(row, values=scheduler.UNITS, variable=self.unit_var, width=100)
+        self.unit_menu = ctk.CTkOptionMenu(row, values=scheduler.UNITS, variable=self.unit_var, width=100,
+                                           command=lambda _: self._update_schedule_controls())
         self.unit_menu.pack(side="left", padx=6)
-        ctk.CTkLabel(row, text="at").pack(side="left", padx=(4, 6))
+        ctk.CTkLabel(row, text="on the").pack(side="left", padx=(4, 6))
+        self.month_day_var = ctk.StringVar(value=scheduler.day_label(saved.month_day))
+        self.month_day_menu = ctk.CTkOptionMenu(row, values=MONTH_DAY_CHOICES, variable=self.month_day_var, width=100)
+        self.month_day_menu.pack(side="left")
+        ctk.CTkLabel(row, text="at").pack(side="left", padx=(10, 6))
         self.at_var = ctk.StringVar(value=saved.at)
         self.at_entry = ctk.CTkEntry(row, textvariable=self.at_var, width=64, justify="center")
         self.at_entry.pack(side="left")
+        self.sched_save_btn = ctk.CTkButton(row, text="Save schedule", width=120, command=self.schedule_save)
+        self.sched_save_btn.pack(side="right", padx=12)
 
-        self.sched_log_btn = ctk.CTkButton(row, text="Open auto log", width=110, fg_color="gray40", command=self.open_auto_log)
+        row2 = ctk.CTkFrame(frame, fg_color="transparent")
+        row2.pack(fill="x", pady=(6, 8))
+        self.sched_log_btn = ctk.CTkButton(row2, text="Open auto log", width=110, fg_color="gray40", command=self.open_auto_log)
         self.sched_log_btn.pack(side="right", padx=(6, 12))
-        self.sched_off_btn = ctk.CTkButton(row, text="Turn off", width=80, fg_color="gray40", command=self.schedule_off)
+        self.sched_off_btn = ctk.CTkButton(row2, text="Turn off", width=80, fg_color="gray40", command=self.schedule_off)
         self.sched_off_btn.pack(side="right", padx=(6, 0))
-        self.sched_run_btn = ctk.CTkButton(row, text="Run now", width=80, fg_color="gray40", command=self.schedule_run_now)
+        self.sched_run_btn = ctk.CTkButton(row2, text="Run now", width=80, fg_color="gray40", command=self.schedule_run_now)
         self.sched_run_btn.pack(side="right", padx=(6, 0))
-        self.sched_save_btn = ctk.CTkButton(row, text="Save schedule", width=110, command=self.schedule_save)
-        self.sched_save_btn.pack(side="right")
+        self.sched_status = ctk.CTkLabel(row2, text="Checking schedule...", anchor="w", justify="left", wraplength=500)
+        self.sched_status.pack(side="left", fill="x", expand=True, padx=12)
 
-        self.sched_status = ctk.CTkLabel(frame, text="Checking schedule...", anchor="w", justify="left", wraplength=720)
-        self.sched_status.pack(fill="x", padx=12, pady=(4, 8))
-
+        self._update_schedule_controls()
         if not scheduler.is_supported():
-            for w in (self.every_entry, self.unit_menu, self.at_entry, self.sched_save_btn,
+            for w in (self.every_entry, self.unit_menu, self.month_day_menu, self.at_entry, self.sched_save_btn,
                       self.sched_run_btn, self.sched_off_btn):
                 w.configure(state="disabled")
             self.sched_status.configure(
@@ -439,13 +447,19 @@ class App(ctk.CTk):
         messagebox.showerror("Automatic sync", msg, parent=self)
         self.refresh_schedule_status()
 
+    def _update_schedule_controls(self):
+        """The day-of-month picker only applies to monthly schedules."""
+        self.month_day_menu.configure(state="normal" if self.unit_var.get() == "months" else "disabled")
+
     def _read_schedule(self) -> scheduler.Schedule | None:
         try:
             every = int(self.every_var.get().strip())
         except ValueError:
             messagebox.showerror("Automatic sync", "Enter a whole number for how often to sync.", parent=self)
             return None
-        s = scheduler.Schedule(every, self.unit_var.get(), self.at_var.get().strip())
+        day = self.month_day_var.get()
+        month_day = "last" if day == "last day" else day.rstrip("stndrdth")
+        s = scheduler.Schedule(every, self.unit_var.get(), self.at_var.get().strip(), month_day=month_day)
         try:
             s.validate()
         except scheduler.ScheduleError as exc:
