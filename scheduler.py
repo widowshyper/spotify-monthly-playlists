@@ -21,7 +21,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 import config
@@ -49,10 +49,11 @@ class Schedule:
     at: str = "09:00"  # local time HH:MM; for hours, the first run time
     weekday: int | None = None  # weeks only: 0=Monday; fixed by resolved() when saved
     month_day: str = "1"  # months only: "1".."28", or "last" for the last day of the month
+    start: str | None = None  # "YYYY-MM-DD": no run before this date (picked in the calendar); None = from today
 
     def resolved(self, now: datetime | None = None) -> "Schedule":
-        """Pin down the weekday for weekly schedules (the day of the first run)."""
-        if self.unit == "weeks" and self.weekday is None:
+        """Pin down the weekday for weekly schedules (the weekday of the first run)."""
+        if self.unit == "weeks" and (self.weekday is None or self.start is not None):
             return replace(self, weekday=next_start(self, now).weekday())
         return self
 
@@ -67,6 +68,8 @@ class Schedule:
             raise ScheduleError("Invalid weekday.")
         if self.month_day != "last" and not (self.month_day.isdigit() and 1 <= int(self.month_day) <= 28):
             raise ScheduleError("Choose a day from the 1st to the 28th, or the last day of the month.")
+        if self.start is not None:
+            parse_date(self.start)
         parse_time(self.at)
 
     def describe(self, now: datetime | None = None) -> str:
@@ -93,8 +96,13 @@ class Schedule:
             md = str(d.get("month_day", "1")).strip().lower()
             if md != "last" and not (md.isdigit() and 1 <= int(md) <= 28):
                 md = "1"  # unreadable value: fall back to the 1st rather than crash the GUI
+            start = d.get("start")
+            try:
+                start = None if start is None else parse_date(str(start)).isoformat()
+            except ScheduleError:
+                start = None
             return cls(int(d.get("every", 1)), str(d.get("unit", "days")), str(d.get("at", "09:00")),
-                       None if wd is None else int(wd), md)
+                       None if wd is None else int(wd), md, start)
         except (TypeError, ValueError):
             return cls()
 
@@ -123,12 +131,28 @@ def parse_time(value: str) -> tuple[int, int]:
     return h, m
 
 
+def parse_date(value: str) -> date:
+    try:
+        return date.fromisoformat(value.strip())
+    except (ValueError, AttributeError):
+        raise ScheduleError("Choose a valid start date.") from None
+
+
 def next_start(schedule: Schedule, now: datetime | None = None) -> datetime:
-    """Next local datetime at the schedule's HH:MM (today if still ahead, else tomorrow)."""
+    """The first run: the earliest HH:MM that is after `now`, on or after the start date,
+    and (for monthly schedules) on the chosen day of the month."""
     now = now or datetime.now()
     h, m = parse_time(schedule.at)
-    start = now.replace(hour=h, minute=m, second=0, microsecond=0)
-    return start if start > now else start + timedelta(days=1)
+    day = now.date()
+    if schedule.start is not None:
+        day = max(day, parse_date(schedule.start))
+    for _ in range(400):  # monthly needs at most ~62 days; guards against a bad loop
+        run = datetime.combine(day, time(h, m))
+        on_day = schedule.unit != "months" or day.day == run_day(day.year, day.month, schedule.month_day)
+        if on_day and run > now:
+            return run
+        day += timedelta(days=1)
+    raise ScheduleError("Could not work out the first run date.")
 
 
 def ordinal(n: int) -> str:
@@ -144,13 +168,6 @@ def day_label(month_day: str) -> str:
 def run_day(year: int, month: int, month_day: str) -> int:
     """The calendar day a monthly schedule runs on in that month."""
     return calendar.monthrange(year, month)[1] if month_day == "last" else int(month_day)
-
-
-def first_run_month(schedule: Schedule, now: datetime) -> int:
-    """This month if its run day/time is still ahead of `now`, otherwise next month."""
-    h, m = parse_time(schedule.at)
-    this_month = datetime(now.year, now.month, run_day(now.year, now.month, schedule.month_day), h, m)
-    return now.month if this_month > now else now.month % 12 + 1
 
 
 def month_list(every: int, first: int) -> list[int]:
@@ -218,7 +235,7 @@ def build_task_xml(
             # "Last" is Task Scheduler's own last-day-of-month value (handles 28-31 day months)
             el(el(by_month, "DaysOfMonth"), "Day", "Last" if schedule.month_day == "last" else schedule.month_day)
             months = el(by_month, "Months")
-            for mo in month_list(schedule.every, first_run_month(schedule, now)):
+            for mo in month_list(schedule.every, start.month):
                 el(months, _MONTHS[mo - 1])
 
     principal = el(el(task, "Principals"), "Principal", None)
@@ -281,6 +298,8 @@ def install(schedule: Schedule, task_name: str = TASK_NAME, enabled: bool = True
     """Create or replace the scheduled task, and remember the choice in config.
     Returns the schedule as registered (weekday pinned for weekly schedules)."""
     schedule = schedule.resolved()
+    if schedule.start is not None:  # remember the actual first run date
+        schedule = replace(schedule, start=next_start(schedule).date().isoformat())
     command, arguments, workdir = launch_command()
     xml = build_task_xml(schedule, command, arguments, workdir, enabled=enabled)
     fd, path = tempfile.mkstemp(suffix=".xml")

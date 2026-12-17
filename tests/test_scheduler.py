@@ -68,16 +68,56 @@ def test_month_list_spreads_evenly_from_first_month():
     assert sch.month_list(6, 1) == [1, 7]
 
 
-def test_first_run_month():
+def test_next_start_monthly_lands_on_the_chosen_day():
     first = Schedule(1, "months", "09:00")
-    assert sch.first_run_month(first, NOW) == 11                       # 1 Oct passed -> November
-    assert sch.first_run_month(first, datetime(2026, 12, 5)) == 1      # wraps the year
-    assert sch.first_run_month(first, datetime(2026, 10, 1, 8, 0)) == 10  # today is the 1st, 09:00 still ahead
+    assert sch.next_start(first, NOW) == datetime(2026, 11, 1, 9, 0)              # 1 Oct passed
+    assert sch.next_start(first, datetime(2026, 12, 5)) == datetime(2027, 1, 1, 9, 0)  # wraps the year
+    assert sch.next_start(first, datetime(2026, 10, 1, 8, 0)) == datetime(2026, 10, 1, 9, 0)  # later today
     last = Schedule(1, "months", "23:30", month_day="last")
-    assert sch.first_run_month(last, NOW) == 10                        # 31 Oct still ahead
-    assert sch.first_run_month(last, datetime(2026, 10, 31, 23, 45)) == 11  # just missed it
-    assert sch.first_run_month(Schedule(1, "months", "09:00", month_day="13"), NOW) == 11  # 09:00 today passed
-    assert sch.first_run_month(Schedule(1, "months", "15:00", month_day="13"), NOW) == 10  # 15:00 today ahead
+    assert sch.next_start(last, NOW) == datetime(2026, 10, 31, 23, 30)
+    assert sch.next_start(last, datetime(2026, 10, 31, 23, 45)) == datetime(2026, 11, 30, 23, 30)
+    assert sch.next_start(last, datetime(2027, 2, 1)) == datetime(2027, 2, 28, 23, 30)
+    assert sch.next_start(Schedule(1, "months", "09:00", month_day="13"), NOW) == datetime(2026, 11, 13, 9, 0)
+    assert sch.next_start(Schedule(1, "months", "15:00", month_day="13"), NOW) == datetime(2026, 10, 13, 15, 0)
+
+
+def test_start_date_sets_the_first_run():
+    # every 35 days from 1 Nov: first run 1 Nov, whatever today is
+    assert sch.next_start(Schedule(35, "days", "09:00", start="2026-11-01"), NOW) == datetime(2026, 11, 1, 9, 0)
+    assert sch.next_start(Schedule(6, "hours", "08:00", start="2026-10-20"), NOW) == datetime(2026, 10, 20, 8, 0)
+    # a start date in the past means "from now"
+    assert sch.next_start(Schedule(1, "days", "15:00", start="2026-01-01"), NOW) == datetime(2026, 10, 13, 15, 0)
+    assert sch.next_start(Schedule(1, "days", "09:00", start="2026-10-13"), NOW) == datetime(2026, 10, 14, 9, 0)
+    # monthly: the first chosen day on or after the start date
+    assert sch.next_start(Schedule(1, "months", "09:00", start="2026-11-02"), NOW) == datetime(2026, 12, 1, 9, 0)
+    assert sch.next_start(Schedule(1, "months", "09:00", month_day="last", start="2026-11-02"),
+                          NOW) == datetime(2026, 11, 30, 9, 0)
+
+
+def test_weekly_start_date_picks_the_weekday():
+    monday = Schedule(1, "weeks", "09:00", start="2026-10-19").resolved(NOW)  # 19 Oct 2026 is a Monday
+    assert monday.weekday == 0
+    assert monday.describe(NOW) == "every Monday at 09:00"
+    # a new start date overrides a weekday pinned earlier
+    assert Schedule(1, "weeks", "09:00", weekday=1, start="2026-10-23").resolved(NOW).weekday == 4
+
+
+def test_start_date_validation_and_round_trip():
+    with pytest.raises(ScheduleError):
+        Schedule(1, "days", "09:00", start="31/12/2026").validate()
+    s = Schedule(35, "days", "09:00", start="2026-11-01")
+    assert Schedule.from_dict(s.to_dict()) == s
+    assert Schedule.from_dict({"every": 1, "unit": "days", "start": "garbage"}).start is None
+    assert Schedule.from_dict({"every": 1, "unit": "days"}).start is None
+
+
+def test_xml_start_boundary_follows_start_date():
+    root = xml_for(Schedule(35, "days", "09:00", start="2026-11-01"))
+    trig = find(root, "t:Triggers/t:CalendarTrigger")
+    assert find(trig, "t:StartBoundary").text == "2026-11-01T09:00:00"
+    assert find(trig, "t:ScheduleByDay/t:DaysInterval").text == "35"
+    root = xml_for(Schedule(1, "months", "23:30", month_day="last"))
+    assert find(root, "t:Triggers/t:CalendarTrigger/t:StartBoundary").text == "2026-10-31T23:30:00"
 
 
 def test_run_day_handles_month_lengths_and_leap_years():
@@ -224,7 +264,9 @@ def test_describe_result_codes():
 @pytest.mark.parametrize("s", [Schedule(6, "hours"), Schedule(2, "days"), Schedule(1, "weeks"), Schedule(3, "months"),
                                Schedule(1, "months", "23:30", month_day="last"),
                                Schedule(3, "months", "23:30", month_day="last"),
-                               Schedule(1, "months", "09:00", month_day="15")])
+                               Schedule(1, "months", "09:00", month_day="15"),
+                               Schedule(35, "days", "09:00", start="2099-01-01"),
+                               Schedule(1, "weeks", "09:00", start="2099-01-05")])
 def test_real_task_scheduler_round_trip(s):
     name = r"SpotifyMonthlyPlaylists\pytest-disabled"
     try:

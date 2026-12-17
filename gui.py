@@ -3,6 +3,7 @@ results come back to the Tk thread through a queue polled with `after()`."""
 
 from __future__ import annotations
 
+import calendar
 import logging
 import os
 import queue
@@ -11,6 +12,7 @@ import threading
 import traceback
 import tkinter as tk
 import webbrowser
+from datetime import date
 from tkinter import messagebox
 from typing import Any, Callable
 
@@ -28,6 +30,7 @@ log = logging.getLogger("gui")
 
 FIRST_YEAR = 2008  # Spotify launched in 2008
 MONTH_DAY_CHOICES = [scheduler.ordinal(d) for d in range(1, 29)] + ["last day"]
+NO_MONTH_DAY = "\u2014"  # shown in the day menu when the unit isn't months
 MONO = "Consolas" if sys.platform == "win32" else "Courier"
 
 
@@ -97,6 +100,74 @@ class SettingsDialog(ctk.CTkToplevel):
             messagebox.showerror("Settings", "That doesn't look like a Client ID (letters and digits only).", parent=self)
             return
         self.result = value
+        self.destroy()
+
+
+class DatePicker(ctk.CTkToplevel):
+    """Small month-view calendar. Calls on_pick(date) when a day is clicked."""
+
+    def __init__(self, master, anchor, selected: date, earliest: date, on_pick: Callable[[date], None]):
+        super().__init__(master)
+        self.title("Start date")
+        apply_icon(self)
+        self.resizable(False, False)
+        self.selected, self.earliest, self.on_pick = selected, earliest, on_pick
+        self.year, self.month = selected.year, selected.month
+
+        head = ctk.CTkFrame(self, fg_color="transparent")
+        head.pack(fill="x", padx=10, pady=(10, 4))
+        self.prev_btn = ctk.CTkButton(head, text="\u25C0", width=32, command=lambda: self._shift(-1))
+        self.prev_btn.pack(side="left")
+        ctk.CTkButton(head, text="\u25B6", width=32, command=lambda: self._shift(1)).pack(side="right")
+        self.title_lbl = ctk.CTkLabel(head, text="", font=ctk.CTkFont(weight="bold"))
+        self.title_lbl.pack(side="left", expand=True)
+        self.grid_frame = ctk.CTkFrame(self, fg_color="transparent")
+        self.grid_frame.pack(padx=10, pady=(0, 10))
+        self._draw()
+
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.update_idletasks()
+        self.geometry(f"+{anchor.winfo_rootx()}+{anchor.winfo_rooty() + anchor.winfo_height() + 4}")
+        self.after(50, self._focus)
+
+    def _focus(self):
+        self.lift()
+        self.grab_set()
+        self.focus_set()
+
+    def _shift(self, step: int):
+        index = self.year * 12 + (self.month - 1) + step
+        self.year, self.month = divmod(index, 12)
+        self.month += 1
+        self._draw()
+
+    def _draw(self):
+        for w in self.grid_frame.winfo_children():
+            w.destroy()
+        self.title_lbl.configure(text=f"{pl.MONTH_NAMES[self.month - 1]} {self.year}")
+        self.prev_btn.configure(state="normal" if (self.year, self.month) > (self.earliest.year, self.earliest.month)
+                                else "disabled")
+        for col, name in enumerate(["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]):
+            ctk.CTkLabel(self.grid_frame, text=name, width=36, text_color="gray60").grid(row=0, column=col)
+        today = date.today()
+        for r, week in enumerate(calendar.Calendar(firstweekday=0).monthdayscalendar(self.year, self.month), start=1):
+            for col, day in enumerate(week):
+                if not day:
+                    continue
+                d = date(self.year, self.month, day)
+                chosen = d == self.selected
+                btn = ctk.CTkButton(
+                    self.grid_frame, text=str(day), width=36, height=30,
+                    fg_color=None if chosen else "transparent",
+                    text_color=None if chosen else ("gray10", "gray90"),
+                    border_width=1 if d == today and not chosen else 0,
+                    state="normal" if d >= self.earliest else "disabled",
+                    command=lambda d=d: self._pick(d),
+                )
+                btn.grid(row=r, column=col, padx=1, pady=1)
+
+    def _pick(self, d: date):
+        self.on_pick(d)
         self.destroy()
 
 
@@ -249,6 +320,10 @@ class App(ctk.CTk):
         frame = ctk.CTkFrame(self)
         frame.pack(fill="x", **pad)
         saved = scheduler.saved_schedule()
+        today = date.today()
+        saved_start = scheduler.parse_date(saved.start) if saved.start else today
+        self.start_date = max(saved_start, today)
+        self._month_day_choice = scheduler.day_label(saved.month_day)
 
         row = ctk.CTkFrame(frame, fg_color="transparent")
         row.pack(fill="x", pady=(8, 0))
@@ -261,31 +336,41 @@ class App(ctk.CTk):
                                            command=lambda _: self._update_schedule_controls())
         self.unit_menu.pack(side="left", padx=6)
         ctk.CTkLabel(row, text="on the").pack(side="left", padx=(4, 6))
-        self.month_day_var = ctk.StringVar(value=scheduler.day_label(saved.month_day))
-        self.month_day_menu = ctk.CTkOptionMenu(row, values=MONTH_DAY_CHOICES, variable=self.month_day_var, width=100)
+        self.month_day_var = ctk.StringVar(value=self._month_day_choice)
+        self.month_day_menu = ctk.CTkOptionMenu(row, values=MONTH_DAY_CHOICES, variable=self.month_day_var, width=100,
+                                                command=self._pick_month_day)
         self.month_day_menu.pack(side="left")
         ctk.CTkLabel(row, text="at").pack(side="left", padx=(10, 6))
         self.at_var = ctk.StringVar(value=saved.at)
         self.at_entry = ctk.CTkEntry(row, textvariable=self.at_var, width=64, justify="center")
         self.at_entry.pack(side="left")
-        self.sched_save_btn = ctk.CTkButton(row, text="Save schedule", width=120, command=self.schedule_save)
-        self.sched_save_btn.pack(side="right", padx=12)
+        ctk.CTkLabel(row, text="from").pack(side="left", padx=(10, 6))
+        self.start_btn = ctk.CTkButton(row, text="", width=150, command=self._open_date_picker)
+        self.start_btn.pack(side="left")
 
         row2 = ctk.CTkFrame(frame, fg_color="transparent")
-        row2.pack(fill="x", pady=(6, 8))
+        row2.pack(fill="x", pady=(6, 0))
         self.sched_log_btn = ctk.CTkButton(row2, text="Open auto log", width=110, fg_color="gray40", command=self.open_auto_log)
         self.sched_log_btn.pack(side="right", padx=(6, 12))
         self.sched_off_btn = ctk.CTkButton(row2, text="Turn off", width=80, fg_color="gray40", command=self.schedule_off)
         self.sched_off_btn.pack(side="right", padx=(6, 0))
         self.sched_run_btn = ctk.CTkButton(row2, text="Run now", width=80, fg_color="gray40", command=self.schedule_run_now)
         self.sched_run_btn.pack(side="right", padx=(6, 0))
-        self.sched_status = ctk.CTkLabel(row2, text="Checking schedule...", anchor="w", justify="left", wraplength=500)
-        self.sched_status.pack(side="left", fill="x", expand=True, padx=12)
+        self.sched_save_btn = ctk.CTkButton(row2, text="Save schedule", width=120, command=self.schedule_save)
+        self.sched_save_btn.pack(side="right")
+        self.first_run_lbl = ctk.CTkLabel(row2, text="", anchor="w")
+        self.first_run_lbl.pack(side="left", padx=12)
+        self._first_run_color = self.first_run_lbl.cget("text_color")
 
+        self.sched_status = ctk.CTkLabel(frame, text="Checking schedule...", anchor="w", justify="left", wraplength=820)
+        self.sched_status.pack(fill="x", padx=12, pady=(4, 8))
+
+        for var in (self.every_var, self.at_var):
+            var.trace_add("write", lambda *_: self._update_first_run())
         self._update_schedule_controls()
         if not scheduler.is_supported():
-            for w in (self.every_entry, self.unit_menu, self.month_day_menu, self.at_entry, self.sched_save_btn,
-                      self.sched_run_btn, self.sched_off_btn):
+            for w in (self.every_entry, self.unit_menu, self.month_day_menu, self.at_entry, self.start_btn,
+                      self.sched_save_btn, self.sched_run_btn, self.sched_off_btn):
                 w.configure(state="disabled")
             self.sched_status.configure(
                 text="Automatic scheduling is built in on Windows only. Elsewhere, run "
@@ -448,24 +533,57 @@ class App(ctk.CTk):
         self.refresh_schedule_status()
 
     def _update_schedule_controls(self):
-        """The day-of-month picker only applies to monthly schedules."""
-        self.month_day_menu.configure(state="normal" if self.unit_var.get() == "months" else "disabled")
+        """The day-of-month menu only means something for monthly schedules; picking a
+        day there while another unit is selected switches to monthly."""
+        monthly = self.unit_var.get() == "months"
+        self.month_day_var.set(self._month_day_choice if monthly else NO_MONTH_DAY)
+        self.start_btn.configure(text=self.start_date.strftime("%a %d %b %Y") + "  \u25BE")
+        self._update_first_run()
 
-    def _read_schedule(self) -> scheduler.Schedule | None:
+    def _pick_month_day(self, value: str):
+        self._month_day_choice = value
+        if self.unit_var.get() != "months":
+            self.unit_var.set("months")
+            if self.every_var.get().strip() not in {str(n) for n in scheduler.MONTH_INTERVALS}:
+                self.every_var.set("1")
+        self._update_schedule_controls()
+
+    def _open_date_picker(self):
+        def picked(d: date):
+            self.start_date = d
+            self._update_schedule_controls()
+
+        DatePicker(self, self.start_btn, self.start_date, date.today(), picked)
+
+    def _schedule_from_inputs(self) -> scheduler.Schedule:
+        """The schedule as currently entered. Raises ScheduleError if it isn't valid."""
         try:
             every = int(self.every_var.get().strip())
         except ValueError:
-            messagebox.showerror("Automatic sync", "Enter a whole number for how often to sync.", parent=self)
-            return None
-        day = self.month_day_var.get()
+            raise scheduler.ScheduleError("Enter a whole number for how often to sync.") from None
+        day = self._month_day_choice
         month_day = "last" if day == "last day" else day.rstrip("stndrdth")
-        s = scheduler.Schedule(every, self.unit_var.get(), self.at_var.get().strip(), month_day=month_day)
+        s = scheduler.Schedule(every, self.unit_var.get(), self.at_var.get().strip(), month_day=month_day,
+                               start=self.start_date.isoformat())
+        s.validate()
+        return s
+
+    def _update_first_run(self):
+        """Live preview of when the schedule as entered would first run."""
         try:
-            s.validate()
+            first = scheduler.next_start(self._schedule_from_inputs())
+        except scheduler.ScheduleError as exc:
+            self.first_run_lbl.configure(text=str(exc), text_color=("#B45309", "#F5B041"))
+            return
+        when = first.strftime("%a %d %b %Y at %H:%M")
+        self.first_run_lbl.configure(text=f"First run: {when}", text_color=self._first_run_color)
+
+    def _read_schedule(self) -> scheduler.Schedule | None:
+        try:
+            return self._schedule_from_inputs()
         except scheduler.ScheduleError as exc:
             messagebox.showerror("Automatic sync", str(exc), parent=self)
             return None
-        return s
 
     def schedule_save(self):
         s = self._read_schedule()
