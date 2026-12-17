@@ -129,7 +129,13 @@ The **Auto-sync every** row in the app sets this up for you:
    - **months:** pick the day in the **on the** menu: the 1st to the 28th, or the
      **last day** (31 Jan, 28 or 29 Feb, 30 Apr, and so on; Windows works out the
      date each month). Allowed intervals are 1, 2, 3, 4, 6 or 12, so the schedule
-     repeats evenly each year. The day menu only applies to months.
+     repeats evenly each year. Picking a day while another unit is selected switches
+     to monthly, so **1st** gives "on the 1st of every month".
+   - **from:** click the date to choose the first run date on a calendar. Intervals
+     count from that date (for example, every 35 days from 1 January), and weekly runs
+     fall on its weekday. Leave it on today to start at the next opportunity.
+   - **First run** under the row shows when the schedule as entered would first run,
+     and updates as you change it, before you save.
 2. Click **Save schedule**. The app registers a Windows Task Scheduler task called
    `SpotifyMonthlyPlaylists\Auto Sync` that runs `SpotifyMonthlyPlaylists.exe --auto`.
    It runs even when the app is closed.

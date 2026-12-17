@@ -17,7 +17,7 @@ import sys
 import tempfile
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -175,10 +175,22 @@ def main() -> None:
         img, rect = capture(tk_hwnd(app))
         save(img, "main.png")
         # crop the schedule panel out of the same capture
-        frame = app.sched_status.master.master  # the whole schedule panel
+        frame = app.sched_status.master  # the whole schedule panel
         x0, y0 = frame.winfo_rootx() - rect.left, frame.winfo_rooty() - rect.top
         save(img.crop((x0 - 6, y0 - 6, x0 + frame.winfo_width() + 6, y0 + frame.winfo_height() + 6)), "schedule.png")
-        step_settings()
+        step_datepicker()
+
+    def step_datepicker():
+        picker = gui.DatePicker(app, app.start_btn, app.start_date, date.today(), lambda d: None)
+
+        def shoot():
+            picker.update()
+            save(capture(tk_hwnd(picker))[0], "datepicker.png")
+            picker.grab_release()
+            picker.destroy()
+            step_settings()
+
+        picker.after(1200, shoot)
 
     def step_settings():
         dlg = gui.SettingsDialog(app, None)

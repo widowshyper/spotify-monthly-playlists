@@ -162,7 +162,16 @@ the app is closed. Each run syncs **last month** and **this month**, then exits.
 1. Type a number, pick **hours**, **days**, **weeks** or **months**, and set a time
    (24-hour `HH:MM`). For **months**, also pick the day in the **on the** menu: the
    1st to the 28th, or **last day** (it adjusts for 28, 29, 30 and 31-day months).
-2. Click **Save schedule**. The status line changes to *"On: syncs every day at
+   Picking a day switches the unit to months, so choosing **1st** sets up "on the 1st
+   of every month".
+2. Optionally click the date next to **from** and choose the first run date on the
+   calendar. Intervals count from that date, and weekly runs fall on its weekday.
+
+   ![Start date calendar](screenshots/datepicker.png)
+
+3. Check **First run** under the row: it shows exactly when the schedule as entered
+   will first run, and updates as you change the settings.
+4. Click **Save schedule**. The status line changes to *"On: syncs every day at
    09:00. Next run: ..."*.
 
 Good choices:
@@ -171,7 +180,8 @@ Good choices:
 |---------|--------|
 | `1 days at 09:00` | **Recommended.** This month's playlist grows every morning, and last month's is finished on the 1st. |
 | `6 hours at 08:00` | Near-real-time. New likes show up within a few hours. |
-| `1 weeks at 18:00` | Weekly, on the weekday you first saved it. |
+| `1 weeks at 18:00` from a Monday | Weekly, every Monday. The weekday comes from the **from** date. |
+| `35 days at 09:00` from `1 Jan` | Every 35 days, counting from 1 January. |
 | `1 months` on the `1st` at `09:00` | Just once a month, on the 1st. |
 | `1 months` on the `last day` at `23:30` | Once a month, just before the month ends. Songs liked after 23:30 are added on the next run. |
 
